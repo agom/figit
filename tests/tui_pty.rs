@@ -4277,3 +4277,41 @@ fn large_staging_lists_keep_rapid_navigation_and_wheel_diffs_in_sync() {
     tui.wait_for("+changed-299");
     tui.quit();
 }
+
+#[test]
+fn new_branch_can_switch_immediately_or_be_selected_from_the_shared_commit() {
+    let repository = init_linear_repository();
+    let mut tui = Tui::launch_sized(repository.path(), None, &[], 120, 40);
+    tui.wait_for("tip commit");
+    tui.send(b"b");
+    tui.wait_for("Checkout after creating");
+    tui.send(b"feature/first\r");
+    tui.wait_for_operation("New branch");
+    assert_eq!(
+        git_ok(repository.path(), &["branch", "--show-current"]),
+        "feature/first"
+    );
+    tui.wait_for_title_focus("Graph");
+    tui.send(b"b");
+    tui.wait_for("Checkout after creating");
+    tui.send(b"\x13"); // Ctrl+S: create without switching.
+    tui.wait_for("[ ] Checkout after creating");
+    tui.send(b"feature/second\r");
+    tui.wait_for_operation("New branch");
+    assert_eq!(
+        git_ok(repository.path(), &["branch", "--show-current"]),
+        "feature/first"
+    );
+    tui.send(b"\r");
+    tui.wait_for("Checkout branch");
+    tui.wait_for("feature/first (current)");
+    tui.wait_for("feature/second");
+    tui.wait_for("main");
+    tui.send(b"\r"); // Default selection prefers another local branch.
+    tui.wait_for_operation("Checkout branch");
+    assert_eq!(
+        git_ok(repository.path(), &["branch", "--show-current"]),
+        "feature/second"
+    );
+    tui.quit();
+}

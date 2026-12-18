@@ -58,14 +58,51 @@ impl App {
     /// Checkout accepts remote-tracking branches too; rename remains local-only.
     pub(super) fn open_branch_ref_action(&mut self, action: GraphAction) {
         if action == GraphAction::CheckoutBranch {
-            if let Some(branch) = self.selected_local_branch() {
-                if self.offer_occupied_worktree(&branch) {
-                    return;
-                }
+            let Some(commit) = self.selected_commit_id() else {
+                return;
+            };
+            let mut targets = self
+                .graph_display_refs
+                .get(&commit)
+                .into_iter()
+                .flatten()
+                .filter_map(|reference| match reference.kind {
+                    RefKind::LocalBranch => Some(CheckoutTarget {
+                        name: reference.name.clone(),
+                        remote: false,
+                    }),
+                    RefKind::RemoteBranch => Some(CheckoutTarget {
+                        name: reference.name.clone(),
+                        remote: true,
+                    }),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            targets
+                .sort_by(|left, right| (left.remote, &left.name).cmp(&(right.remote, &right.name)));
+            if targets.is_empty() {
+                self.show_git_error(
+                    "Select a commit with a local or remote branch before checking out".into(),
+                );
+                return;
             }
+            if targets.len() == 1
+                && !targets[0].remote
+                && self.offer_occupied_worktree(&targets[0].name)
+            {
+                return;
+            }
+            self.open_graph_action(action);
+            self.checkout_selection = targets
+                .iter()
+                .position(|target| {
+                    !target.remote && self.graph.head_name.as_deref() != Some(target.name.as_str())
+                })
+                .unwrap_or(0);
+            self.checkout_targets = targets;
+            return;
         }
-        let has_branch = self.selected_local_branch().is_some()
-            || (action == GraphAction::CheckoutBranch && self.selected_remote_branch().is_some());
+        let has_branch = self.selected_local_branch().is_some();
         if !has_branch {
             self.show_git_error(
                 "Select a commit with a local branch before running this action".into(),
@@ -103,6 +140,9 @@ impl App {
             None
         };
         self.push_after_create = false;
+        self.checkout_after_create = true;
+        self.checkout_targets.clear();
+        self.checkout_selection = 0;
         self.commit_field = match action {
             GraphAction::Branch | GraphAction::Tag | GraphAction::Rename => CommitField::Title,
             _ => CommitField::Commit,
@@ -190,7 +230,14 @@ impl App {
         let Some(action) = self.graph_action else {
             return;
         };
-        if action == GraphAction::Reset {
+        if action == GraphAction::CheckoutBranch && self.checkout_targets.len() > 1 {
+            let count = self.checkout_targets.len();
+            self.checkout_selection = if forward {
+                (self.checkout_selection + 1) % count
+            } else {
+                (self.checkout_selection + count - 1) % count
+            };
+        } else if action == GraphAction::Reset {
             self.reset_focus = if forward {
                 (self.reset_focus + 1) % 4
             } else {
@@ -290,6 +337,18 @@ impl App {
             self.show_git_error(message.into());
             return;
         }
+        let checkout = self.checkout_targets.get(self.checkout_selection).cloned();
+        if action == GraphAction::CheckoutBranch {
+            let Some(choice) = checkout.as_ref() else {
+                return;
+            };
+            if !choice.remote && self.offer_occupied_worktree(&choice.name) {
+                self.graph_action = None;
+                self.graph_action_return_focus = None;
+                self.focus = Focus::Graph;
+                return;
+            }
+        }
         let target = self.selected_commit_id();
         let return_focus = self.graph_action_return_focus;
         let selection = GraphSelectionSnapshot {
@@ -316,11 +375,11 @@ impl App {
         } else {
             None
         };
+        let checkout_after_create = self.checkout_after_create;
         let input = self.graph_action_input.clone();
         let reset_mode = self.reset_mode;
         let remote_action = self.remote_action;
         let branch = self.selected_local_branch();
-        let remote_branch = self.selected_remote_branch();
         let delete = self.delete_targets.get(self.delete_target_index).cloned();
         let plan = self.branch_update.clone();
         if remote_action
@@ -339,19 +398,23 @@ impl App {
         self.start_local_job(
             action.label(),
             move |backend| match action {
-                GraphAction::Branch => backend.branch(&input, target.as_deref().unwrap()),
+                GraphAction::Branch => {
+                    if checkout_after_create {
+                        backend.checkout_new_branch(&input, target.as_deref().unwrap())
+                    } else {
+                        backend.branch(&input, target.as_deref().unwrap())
+                    }
+                }
                 GraphAction::Tag => backend.tag(&input, target.as_deref().unwrap()),
                 GraphAction::Reset => backend.reset(
                     target.as_deref().unwrap(),
                     ["--soft", "--mixed", "--hard"][reset_mode],
                 ),
                 GraphAction::Checkout => backend.checkout(target.as_deref().unwrap()),
-                GraphAction::CheckoutBranch => match branch {
-                    Some(branch) => backend.checkout(&branch),
-                    None => remote_branch.map_or_else(
-                        || Err(anyhow::anyhow!("no branch at selected commit")),
-                        |branch| backend.checkout_remote_branch(&branch),
-                    ),
+                GraphAction::CheckoutBranch => match checkout {
+                    Some(choice) if choice.remote => backend.checkout_remote_branch(&choice.name),
+                    Some(choice) => backend.checkout(&choice.name),
+                    None => Err(anyhow::anyhow!("no branch selected")),
                 },
                 GraphAction::CherryPick => backend.cherry_pick(target.as_deref().unwrap()),
                 GraphAction::Revert => backend.revert(target.as_deref().unwrap()),
@@ -1415,4 +1478,11 @@ impl DeleteTarget {
     pub(super) fn is_tag(&self) -> bool {
         matches!(self, Self::Tag(_))
     }
+}
+
+/// Explicit checkout choice captured when the dialog opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct CheckoutTarget {
+    pub(super) name: String,
+    pub(super) remote: bool,
 }

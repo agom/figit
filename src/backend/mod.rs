@@ -133,6 +133,9 @@ pub trait GitBackend {
     fn file_line_number_width(&self, path: &GitPath, commit: Option<&str>)
         -> anyhow::Result<usize>;
     fn branch(&self, name: &str, target: &str) -> anyhow::Result<()>;
+    /// Create and switch in one Git operation so a blocked checkout does not
+    /// leave a newly created branch behind.
+    fn checkout_new_branch(&self, name: &str, target: &str) -> anyhow::Result<()>;
     fn tag(&self, name: &str, target: &str) -> anyhow::Result<()>;
     fn reset(&self, target: &str, mode: &str) -> anyhow::Result<()>;
     fn checkout(&self, target: &str) -> anyhow::Result<()>;

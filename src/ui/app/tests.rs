@@ -4253,3 +4253,107 @@ fn counters_from_an_old_commit_context_cannot_replace_worktree_counters() {
         "different commit contexts must not reuse counters"
     );
 }
+
+#[test]
+fn checkout_picker_includes_all_branches_and_preserves_choice_on_cancel() {
+    let mut graph = synthetic_graph();
+    graph.refs.extend([
+        RefLabel {
+            kind: RefKind::LocalBranch,
+            name: "feature/new".into(),
+            id: "m".into(),
+        },
+        RefLabel {
+            kind: RefKind::RemoteBranch,
+            name: "origin/main".into(),
+            id: "m".into(),
+        },
+        RefLabel {
+            kind: RefKind::RemoteBranch,
+            name: "origin/other".into(),
+            id: "m".into(),
+        },
+    ]);
+    let mut app = App::new(graph, Vec::new(), None);
+    app.focus = Focus::Graph;
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(app.graph_action, Some(GraphAction::CheckoutBranch));
+    assert_eq!(
+        app.checkout_targets
+            .iter()
+            .map(|target| target.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["feature/new", "main", "origin/other"]
+    );
+    assert_eq!(app.checkout_selection, 0);
+    app.handle_key(KeyEvent::from(KeyCode::Up));
+    assert_eq!(app.checkout_selection, 2);
+    let screen = render_full_app(&mut app, 100, 24);
+    assert!(screen.contains("origin/other (remote)"));
+    assert!(screen.contains("main (current)"));
+    app.handle_key(KeyEvent::from(KeyCode::Tab));
+    assert_eq!(app.checkout_selection, 0);
+    app.handle_key(KeyEvent::from(KeyCode::Esc));
+    assert_eq!(app.graph_action, None);
+    assert_eq!(app.graph.head_name.as_deref(), Some("main"));
+    assert_eq!(app.focus, Focus::Graph);
+}
+
+#[test]
+fn branch_dialog_defaults_to_checkout_and_exposes_a_toggle() {
+    let mut app = App::new(synthetic_graph(), Vec::new(), None);
+    app.open_graph_action(GraphAction::Branch);
+    assert!(app.checkout_after_create);
+    let screen = render_full_app(&mut app, 100, 24);
+    assert!(screen.contains("[x] Checkout after creating"));
+    app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    assert!(!app.checkout_after_create);
+    assert!(app.graph_action_input.is_empty());
+    app.handle_key(KeyEvent::from(KeyCode::Esc));
+    app.open_graph_action(GraphAction::Branch);
+    assert!(app.checkout_after_create);
+}
+
+#[test]
+fn checkout_picker_offers_the_worktree_of_the_chosen_branch() {
+    let (directory, mut app) = review_app("history");
+    let other = tempfile::tempdir().unwrap();
+    let checkout_path = other.path().join("checkout");
+    review_git(
+        directory.path(),
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feature/occupied",
+            checkout_path.to_str().unwrap(),
+        ],
+    );
+    let original_branch = review_git(directory.path(), &["branch", "--show-current"]);
+    app.graph = app.backend.as_ref().unwrap().build_graph().unwrap();
+    app.rebuild_graph_indexes();
+    app.select_head_commit();
+    app.focus = Focus::Graph;
+    app.open_branch_ref_action(GraphAction::CheckoutBranch);
+    app.checkout_selection = app
+        .checkout_targets
+        .iter()
+        .position(|target| target.name == "feature/occupied")
+        .unwrap();
+    app.run_graph_action();
+    match app
+        .worktrees
+        .as_ref()
+        .expect("occupied branch opens the worktree picker")
+    {
+        worktrees::Dialog::List { trees, selected } => {
+            assert_eq!(trees[*selected].branch.as_deref(), Some("feature/occupied"));
+        }
+        _ => panic!("expected a worktree list"),
+    }
+    assert!(app.graph_action.is_none());
+    assert_eq!(
+        review_git(directory.path(), &["branch", "--show-current"]),
+        original_branch
+    );
+}

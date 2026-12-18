@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.9 - 2026-12-18
+
+### Improved
+
+- Choose the branch to check out when several branches point to the selected commit. Show the current branch and remote choices, and offer the existing worktree for an occupied branch.
+- Check out newly created branches by default. Toggle **Checkout after creating** with `Ctrl+S` to create a branch without switching.
+
+### Fixed
+
+- Create and check out branches in one Git operation so a blocked checkout preserves uncommitted changes and does not leave a new branch behind.
+
 ## 0.1.8 - 2026-11-23
 
 ### Added

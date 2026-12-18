@@ -96,6 +96,16 @@ figit --help
 figit --version
 ```
 
+### Creating and checking out branches
+
+Select a commit in the graph and press `b` to create a branch. **Checkout after
+creating** is enabled by default; press `Ctrl+S` in the dialog to toggle it.
+
+Press `Enter` on a commit to check out a branch. When several branches point
+to that commit, use the arrows to choose a branch and `Enter` to switch. Remote
+choices create a local tracking branch; branches already checked out in another
+worktree open the worktree picker. Press `Esc` to cancel.
+
 ### Worktrees
 
 Open `:` and choose **Worktrees…** to switch between checkouts. The picker

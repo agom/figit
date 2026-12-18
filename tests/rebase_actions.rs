@@ -3172,3 +3172,28 @@ fn remote_head_alias_does_not_duplicate_branch_pills_or_rename_other_refs() {
         );
     }
 }
+
+#[test]
+fn create_and_checkout_branch_is_atomic_when_checkout_is_blocked() {
+    let (temp, target, _) = repository();
+    let path = temp.path();
+    let backend = backend::open(path).unwrap();
+    std::fs::write(path.join("file.txt"), "uncommitted work\n").unwrap();
+    assert!(backend.checkout_new_branch("blocked", &target).is_err());
+    assert!(!git(path, &["show-ref", "--verify", "refs/heads/blocked"])
+        .status
+        .success());
+    assert_eq!(git_ok(path, &["branch", "--show-current"]), "main");
+    assert_eq!(
+        std::fs::read_to_string(path.join("file.txt")).unwrap(),
+        "uncommitted work\n"
+    );
+    backend
+        .checkout_new_branch("feature/dirty", "HEAD")
+        .unwrap();
+    assert_eq!(git_ok(path, &["branch", "--show-current"]), "feature/dirty");
+    assert_eq!(
+        std::fs::read_to_string(path.join("file.txt")).unwrap(),
+        "uncommitted work\n"
+    );
+}

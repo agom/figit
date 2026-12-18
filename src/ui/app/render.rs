@@ -1358,27 +1358,32 @@ impl App {
     fn render_graph_action_popup(&self, f: &mut Frame, area: Rect) {
         let action = self.graph_action.unwrap();
         let is_option_picker = matches!(action, GraphAction::Reset | GraphAction::Push);
-        let popup_height = if action == GraphAction::Pull {
-            area.height.min(12)
-        } else if matches!(
-            action,
-            GraphAction::UpdateBranch | GraphAction::ResetBranchRemote
-        ) {
-            area.height.min(14)
-        } else if is_option_picker {
-            area.height.min(6)
-        } else if matches!(action, GraphAction::Fetch | GraphAction::PushRemote) {
-            self.remote_choices
-                .len()
-                .saturating_add(4)
-                .min(usize::from(area.height)) as u16
-        } else if action == GraphAction::Undo {
-            area.height.min(16)
-        } else if self.action_error.is_some() || action == GraphAction::Discard {
-            area.height.min(10)
-        } else {
-            area.height.min(8)
-        };
+        let popup_height =
+            if action == GraphAction::CheckoutBranch && self.checkout_targets.len() > 1 {
+                (self.checkout_targets.len().saturating_add(5).min(16) as u16).min(area.height)
+            } else if action == GraphAction::Branch {
+                area.height.min(10)
+            } else if action == GraphAction::Pull {
+                area.height.min(12)
+            } else if matches!(
+                action,
+                GraphAction::UpdateBranch | GraphAction::ResetBranchRemote
+            ) {
+                area.height.min(14)
+            } else if is_option_picker {
+                area.height.min(6)
+            } else if matches!(action, GraphAction::Fetch | GraphAction::PushRemote) {
+                self.remote_choices
+                    .len()
+                    .saturating_add(4)
+                    .min(usize::from(area.height)) as u16
+            } else if action == GraphAction::Undo {
+                area.height.min(16)
+            } else if self.action_error.is_some() || action == GraphAction::Discard {
+                area.height.min(10)
+            } else {
+                area.height.min(8)
+            };
         let popup_width = if matches!(
             action,
             GraphAction::Undo
@@ -1454,9 +1459,13 @@ impl App {
                 &[("Tab/↑↓", "next"), ("Enter", "select"), ("Esc", "close")],
                 Color::LightCyan,
             ),
+            GraphAction::CheckoutBranch if self.checkout_targets.len() > 1 => styled_key_hints(
+                &[("↑/↓", "branch"), ("Enter", "checkout"), ("Esc", "close")],
+                Color::LightCyan,
+            ),
             GraphAction::Branch => styled_key_hints(
                 &[
-                    ("Type", "name"),
+                    ("Ctrl+S", "switch after"),
                     ("Tab", "next"),
                     ("Enter", "ok"),
                     ("Esc", "close"),
@@ -1511,6 +1520,64 @@ impl App {
             horizontal: 1,
             vertical: 1,
         });
+        if action == GraphAction::CheckoutBranch && self.checkout_targets.len() > 1 {
+            let height = inner.height.saturating_sub(2) as usize;
+            let start = self
+                .checkout_selection
+                .saturating_sub(height.saturating_sub(1));
+            let lines = self
+                .checkout_targets
+                .iter()
+                .enumerate()
+                .skip(start)
+                .take(height)
+                .map(|(index, target)| {
+                    let current = !target.remote
+                        && self.graph.head_name.as_deref() == Some(target.name.as_str());
+                    let suffix = if target.remote {
+                        " (remote)"
+                    } else if current {
+                        " (current)"
+                    } else {
+                        ""
+                    };
+                    let label = format!("{}{}", target.name, suffix);
+                    Line::from(Span::styled(
+                        truncate(&label, inner.width.saturating_sub(2) as usize),
+                        if index == self.checkout_selection {
+                            self.selection_text_style(true)
+                                .patch(self.selection_style(true))
+                        } else {
+                            Style::default()
+                        },
+                    ))
+                })
+                .collect::<Vec<_>>();
+            f.render_widget(
+                Paragraph::new(lines),
+                Rect::new(inner.x, inner.y, inner.width, height as u16),
+            );
+            let message = self
+                .action_error
+                .as_deref()
+                .unwrap_or("Remote choices create a local tracking branch.");
+            f.render_widget(
+                Paragraph::new(message)
+                    .style(Style::default().fg(if self.action_error.is_some() {
+                        Color::LightRed
+                    } else {
+                        Color::DarkGray
+                    }))
+                    .wrap(Wrap { trim: false }),
+                Rect::new(
+                    inner.x,
+                    inner.bottom().saturating_sub(2),
+                    inner.width,
+                    inner.height.min(2),
+                ),
+            );
+            return;
+        }
         if action == GraphAction::Undo {
             self.render_undo_popup(f, inner);
             return;
@@ -1596,7 +1663,7 @@ impl App {
         let content_height = if self.action_error.is_some()
             || matches!(
                 action,
-                GraphAction::UpdateBranch | GraphAction::ResetBranchRemote
+                GraphAction::Branch | GraphAction::UpdateBranch | GraphAction::ResetBranchRemote
             ) {
             6
         } else {
@@ -1614,13 +1681,10 @@ impl App {
         let mut content = match action {
             GraphAction::Branch => format!("Branch name: {}", self.graph_action_input),
             GraphAction::Tag => format!("Tag name: {}", self.graph_action_input),
-            GraphAction::CheckoutBranch => match self.selected_local_branch() {
-                Some(branch) => format!("Checkout local branch {branch}?"),
-                None => format!(
-                    "Create and checkout a local tracking branch for {}?",
-                    self.selected_remote_branch().unwrap_or_default()
-                ),
-            },
+            GraphAction::CheckoutBranch => self.checkout_targets.get(self.checkout_selection).map(|target| {
+                if target.remote { format!("Create and checkout a local tracking branch for {}?", target.name) }
+                else { format!("Checkout local branch {}?", target.name) }
+            }).unwrap_or_default(),
             GraphAction::Reset => {
                 format!("Reset mode: {}", ["soft", "mixed", "hard"][self.reset_mode])
             }
@@ -1761,6 +1825,9 @@ impl App {
                     Style::default().fg(Color::White),
                 ),
             ])];
+            if action == GraphAction::Branch {
+                input_lines.push(Line::default());
+            }
             if let Some(error) = &self.action_error {
                 input_lines.push(Line::from(Span::styled(
                     format!("Error: {error}"),
@@ -1784,6 +1851,16 @@ impl App {
                     .block(content_block),
                 panes[0],
             );
+            if action == GraphAction::Branch && input_area.height > 1 {
+                f.render_widget(
+                    Paragraph::new(format!(
+                        "[{}] Checkout after creating  (Ctrl+S)",
+                        if self.checkout_after_create { "x" } else { " " }
+                    ))
+                    .style(Style::default().fg(Color::LightCyan)),
+                    Rect::new(input_area.x, input_area.y + 1, input_area.width, 1),
+                );
+            }
             if input_selected {
                 f.set_cursor_position(cursor);
             }

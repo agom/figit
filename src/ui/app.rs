@@ -85,7 +85,7 @@ use remote::{PushTarget, RemoteCompletion, RemoteOperation};
 use search::SearchPopupState;
 use stash::StashUiState;
 use update::{UpdateEvent, UpdateStatus};
-use workflows::{DeleteTarget, GraphAction};
+use workflows::{CheckoutTarget, DeleteTarget, GraphAction};
 
 use diff::{
     diff_hunk_headers, diff_layout, emphasize_selected_diff_hunk, emphasize_selected_diff_line,
@@ -250,6 +250,9 @@ pub struct App {
     push_remote: Option<String>,
     push_target: Option<PushTarget>,
     push_after_create: bool,
+    checkout_after_create: bool,
+    checkout_targets: Vec<CheckoutTarget>,
+    checkout_selection: usize,
     delete_targets: Vec<DeleteTarget>,
     delete_target_index: usize,
     loading: bool,
@@ -468,6 +471,9 @@ impl App {
             push_remote: None,
             push_target: None,
             push_after_create: false,
+            checkout_after_create: true,
+            checkout_targets: Vec::new(),
+            checkout_selection: 0,
             delete_targets: Vec::new(),
             delete_target_index: 0,
             loading: false,
