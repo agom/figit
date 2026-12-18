@@ -2501,6 +2501,10 @@ impl super::GitBackend for GixBackend {
         run_git(&self.workdir, ["branch", name, target])
     }
 
+    fn checkout_new_branch(&self, name: &str, target: &str) -> Result<()> {
+        run_git(&self.workdir, ["checkout", "-b", name, target])
+    }
+
     fn tag(&self, name: &str, target: &str) -> Result<()> {
         run_git(&self.workdir, ["tag", name, target])
     }

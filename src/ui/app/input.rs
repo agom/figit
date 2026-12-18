@@ -528,7 +528,10 @@ impl App {
                     return false;
                 }
                 if self.graph_action.is_some() {
-                    if self.graph_action == Some(GraphAction::Pull) {
+                    if (self.graph_action == Some(GraphAction::CheckoutBranch)
+                        && self.checkout_targets.len() > 1)
+                        || self.graph_action == Some(GraphAction::Pull)
+                    {
                         self.move_graph_popup_option(true);
                     } else if self.graph_action == Some(GraphAction::Reset) {
                         self.reset_focus = (self.reset_focus + 1) % 4;
@@ -724,6 +727,12 @@ impl App {
                     && key.modifiers.contains(KeyModifiers::CONTROL) =>
             {
                 self.toggle_remote_action();
+            }
+            KeyCode::Char('s')
+                if self.graph_action == Some(GraphAction::Branch)
+                    && key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                self.checkout_after_create = !self.checkout_after_create;
             }
             KeyCode::Char('p')
                 if self.graph_action == Some(GraphAction::Tag)
