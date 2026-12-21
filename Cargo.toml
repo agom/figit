@@ -8,7 +8,7 @@ repository = "https://github.com/agom/figit"
 
 [dependencies]
 axoupdater = { version = "0.10.2", features = ["blocking"] }
-gix = { version = "0.87", features = ["max-performance"] }
+gix = { version = "0.90", features = ["max-performance"] }
 ratatui = "0.30"
 syntect = "5"
 similar = "2"
